@@ -16,6 +16,22 @@ UI ([assistant-ui](https://www.assistant-ui.com)), document upload and a faster 
 | **Fast** | About 2–3 s from the end of your question to the first spoken word, including the document search (the original sample took about 4 s). |
 | **Phone-ready** | Mobile-first layout, iOS audio handled, installable PWA, instant repeat loads. |
 
+## Screenshots
+
+**Home**
+
+![VoiceRAG v2 home page](docs/images/home.png)
+
+**Sample conversation (typed)**
+
+![Sample typed conversation with a cited source](docs/images/sample-conversation.png)
+
+> **You:** What programming languages does Bill know?
+>
+> **VoiceRAG:** Bill knows Python, JavaScript, C/C++, SQL, and TypeScript, along with related frameworks and tools like Flask, React.js, FastAPI, Node.js, and SQLAlchemy.
+>
+> *Source: Bill Mageni CV*
+
 ## How it works
 
 ```
