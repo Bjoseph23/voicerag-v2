@@ -1,164 +1,177 @@
-import { AlertCircleIcon, CheckCircle2Icon, FileTextIcon, Loader2Icon, RefreshCwIcon, Trash2Icon, UploadCloudIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { FileTextIcon, Loader2Icon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useRef, useState } from "react";
 
-import { api, type AppConfig, type Doc } from "@/lib/api";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { type AppConfig, type Doc } from "@/lib/api";
+import { fmtSize, prettyTitle } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const fmtSize = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
-
-const STATE = {
-  ready: { icon: CheckCircle2Icon, label: "Ready", cls: "text-emerald-400" },
-  indexing: { icon: Loader2Icon, label: "Indexing…", cls: "text-amber-400 [&>svg]:animate-spin" },
-  error: { icon: AlertCircleIcon, label: "Failed", cls: "text-red-400" },
+const STATUS = {
+  ready: { text: "Ready", cls: "text-label-secondary" },
+  indexing: { text: "Indexing…", cls: "text-label-secondary" },
+  error: { text: "Couldn't be indexed", cls: "text-destructive" },
 } as const;
 
-export function DocumentsPanel({ config }: { config: AppConfig | null }) {
-  const [docs, setDocs] = useState<Doc[] | null>(null);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
+type Props = {
+  config: AppConfig | null;
+  docs: Doc[] | null;
+  error: string | null;
+  issues: string[];
+  onUpload: (files: File[]) => Promise<string | null>;
+  onDelete: (name: string) => Promise<string | null>;
+};
+
+/** Library: the documents the assistant answers from. Layout follows an iOS inset grouped list. */
+export function Library({ config, docs, error, issues, onUpload, onDelete }: Props) {
+  const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const r = await api.listDocs();
-      setDocs(r.documents);
-      setErrors(r.indexer.errors.map((e) => e.message));
-    } catch (e) {
-      setMessage({ kind: "error", text: (e as Error).message });
-      setDocs((d) => d ?? []);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  // Poll while anything is still indexing.
-  const indexing = docs?.some((d) => d.state === "indexing");
-  useEffect(() => {
-    if (!indexing) return;
-    const t = setInterval(refresh, 4000);
-    return () => clearInterval(t);
-  }, [indexing, refresh]);
+  const maxMb = config?.max_upload_mb ?? 25;
 
   const upload = async (files: File[]) => {
     if (!files.length) return;
-    const maxBytes = (config?.max_upload_mb ?? 25) * 1024 * 1024;
-    const tooBig = files.find((f) => f.size > maxBytes);
-    if (tooBig) return setMessage({ kind: "error", text: `${tooBig.name} is over ${config?.max_upload_mb ?? 25} MB` });
-    setBusy("upload");
+    const tooBig = files.find((f) => f.size > maxMb * 1024 * 1024);
+    if (tooBig) return setMessage({ kind: "error", text: `“${tooBig.name}” is larger than ${maxMb} MB. Choose a smaller file.` });
+    setUploading(true);
     setMessage(null);
-    try {
-      const r = await api.upload(files);
-      setMessage({ kind: "info", text: `Uploaded ${r.uploaded.length} file${r.uploaded.length > 1 ? "s" : ""}. Indexing takes up to ~3 minutes (free Search tier).` });
-      await refresh();
-    } catch (e) {
-      setMessage({ kind: "error", text: (e as Error).message });
-    } finally {
-      setBusy(null);
-      if (input.current) input.current.value = "";
-    }
+    const err = await onUpload(files);
+    setUploading(false);
+    if (input.current) input.current.value = "";
+    setMessage(err ? { kind: "error", text: err } : { kind: "info", text: `Added ${files.length === 1 ? `“${files[0].name}”` : `${files.length} documents`}. It can take up to 3 minutes before you can ask about ${files.length === 1 ? "it" : "them"}.` });
   };
 
   const remove = async (name: string) => {
-    if (!confirm(`Delete "${name}"? The assistant will no longer know its contents.`)) return;
-    setBusy(name);
-    try {
-      await api.remove(name);
-      setDocs((d) => d?.filter((x) => x.name !== name) ?? null);
-    } catch (e) {
-      setMessage({ kind: "error", text: (e as Error).message });
-    } finally {
-      setBusy(null);
-    }
+    setConfirm(null);
+    setDeleting(name);
+    const err = await onDelete(name);
+    setDeleting(null);
+    if (err) setMessage({ kind: "error", text: err });
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-5">
-      <div className="flex items-end justify-between">
-        <div>
-          <h2 className="text-xl font-semibold">Your documents</h2>
-          <p className="text-muted-foreground text-sm">The assistant answers only from these.</p>
-        </div>
-        <button onClick={() => void refresh()} aria-label="Refresh" className="text-muted-foreground hover:text-foreground rounded-full p-2 transition active:scale-95">
-          <RefreshCwIcon className="size-4" />
+    <div
+      className="relative mx-auto w-full max-w-2xl px-4 pt-3 pb-8 sm:px-6 sm:pt-8"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        void upload([...e.dataTransfer.files]);
+      }}
+    >
+      <div className="flex items-end justify-between gap-4 px-1">
+        <h1 className="text-[34px] leading-tight font-bold tracking-tight">Library</h1>
+        <button
+          onClick={() => input.current?.click()}
+          disabled={uploading}
+          className="text-tint mb-1 flex h-11 items-center gap-1 rounded-lg px-2 text-[17px] transition active:opacity-50 disabled:opacity-50"
+        >
+          {uploading ? <Loader2Icon className="size-5 animate-spin" /> : <PlusIcon className="size-5" strokeWidth={2.25} />}
+          {uploading ? "Adding…" : "Add"}
         </button>
       </div>
-
-      <button
-        type="button"
-        onClick={() => input.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          void upload([...e.dataTransfer.files]);
-        }}
-        disabled={busy === "upload"}
-        className={cn(
-          "flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-8 text-center transition active:scale-[0.99]",
-          dragging ? "border-violet-400 bg-violet-500/10" : "border-border hover:border-violet-400/60 hover:bg-violet-500/5",
-        )}
-      >
-        {busy === "upload" ? <Loader2Icon className="size-8 animate-spin text-violet-400" /> : <UploadCloudIcon className="size-8 text-violet-400" />}
-        <span className="font-medium">{busy === "upload" ? "Uploading…" : "Tap to upload or drop files"}</span>
-        <span className="text-muted-foreground text-xs">PDF, Word, PowerPoint, Excel, Markdown, text · up to {config?.max_upload_mb ?? 25} MB</span>
-      </button>
-      <input
-        ref={input}
-        type="file"
-        multiple
-        hidden
-        accept={config?.allowed_extensions.join(",")}
-        onChange={(e) => void upload([...(e.target.files ?? [])])}
-      />
+      <input ref={input} type="file" multiple hidden accept={config?.allowed_extensions.join(",")} onChange={(e) => void upload([...(e.target.files ?? [])])} />
 
       {message && (
-        <div role="status" className={cn("rounded-lg border px-3 py-2 text-sm", message.kind === "error" ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-violet-500/30 bg-violet-500/10")}>
+        <p role="status" className={cn("mt-2 px-1 text-[15px]", message.kind === "error" ? "text-destructive" : "text-label-secondary")}>
           {message.text}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive mt-2 px-1 text-[15px]">
+          {error}
+        </p>
+      )}
+
+      {docs === null && !error && <p className="text-label-secondary mt-6 px-1 text-[15px]">Loading…</p>}
+
+      {docs?.length === 0 && (
+        <div className="mt-16 flex flex-col items-center px-6 text-center">
+          <FileTextIcon className="text-label-secondary size-10" strokeWidth={1.5} />
+          <h2 className="mt-3 text-[20px] font-semibold">No Documents</h2>
+          <p className="text-label-secondary mt-1 text-[15px]">Add PDFs, Word, PowerPoint, Excel, Markdown or text files, then ask about them.</p>
+          <button onClick={() => input.current?.click()} className="bg-fill text-tint mt-5 h-11 rounded-full px-5 text-[17px] font-medium transition active:scale-95">
+            Add Documents
+          </button>
         </div>
       )}
 
-      <ul className="divide-border bg-card divide-y overflow-hidden rounded-2xl border">
-        {docs === null && <li className="text-muted-foreground p-4 text-sm">Loading…</li>}
-        {docs?.length === 0 && <li className="text-muted-foreground p-4 text-sm">No documents yet. Upload one to get started.</li>}
-        {docs?.map((d) => {
-          const st = STATE[d.state];
-          return (
-            <li key={d.name} className="flex items-center gap-3 px-4 py-3">
-              <FileTextIcon className="text-muted-foreground size-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{d.name}</p>
-                <p className={cn("flex items-center gap-1 text-xs", st.cls)}>
-                  <st.icon className="size-3" />
-                  {st.label}
-                  <span className="text-muted-foreground">· {fmtSize(d.size)}</span>
-                </p>
-              </div>
-              <button
-                onClick={() => void remove(d.name)}
-                disabled={busy === d.name}
-                aria-label={`Delete ${d.name}`}
-                className="text-muted-foreground rounded-full p-2 transition hover:text-red-400 active:scale-95 disabled:opacity-50"
-              >
-                {busy === d.name ? <Loader2Icon className="size-4 animate-spin" /> : <Trash2Icon className="size-4" />}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {errors.length > 0 && (
-        <details className="text-muted-foreground text-xs">
-          <summary>Indexer reported {errors.length} issue(s)</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+      {!!docs?.length && (
+        <>
+          <ul className="bg-card mt-4 overflow-hidden rounded-xl sm:mt-6 sm:border">
+            {docs.map((d, i) => (
+              <li key={d.name} className="flex min-h-[60px] items-center gap-3 pl-4">
+                <span className="bg-fill flex size-9 shrink-0 items-center justify-center rounded-lg">
+                  <FileTextIcon className="text-label-secondary size-[18px]" />
+                </span>
+                <div className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch py-2.5 pr-1", i > 0 && "border-separator border-t")}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[17px]">{prettyTitle(d.name)}</p>
+                    <p className={cn("flex items-center gap-1 text-[13px]", STATUS[d.state].cls)}>
+                      {d.state === "indexing" && <Loader2Icon className="size-3 animate-spin motion-reduce:animate-none" />}
+                      {STATUS[d.state].text} · {fmtSize(d.size)}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setConfirm(d.name)}
+                    disabled={deleting === d.name}
+                    aria-label={`Delete ${d.name}`}
+                    className="text-label-secondary hover:text-destructive flex size-11 shrink-0 items-center justify-center rounded-full transition active:opacity-50 disabled:opacity-50"
+                  >
+                    {deleting === d.name ? <Loader2Icon className="size-[18px] animate-spin" /> : <Trash2Icon className="size-[18px]" />}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="text-label-secondary mt-2 px-4 text-[13px]">
+            The assistant answers only from these documents. New documents can take up to 3 minutes to become searchable.
+            <span className="hidden sm:inline"> You can also drop files here.</span>
+          </p>
+        </>
+      )}
+
+      {issues.length > 0 && (
+        <details className="text-label-secondary mt-6 px-4 text-[13px]">
+          <summary className="cursor-pointer">Indexing reported {issues.length === 1 ? "a problem" : `${issues.length} problems`}</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {issues.map((e, i) => (
+              <li key={i}>{e}</li>
+            ))}
+          </ul>
         </details>
       )}
+
+      {dragging && (
+        <div className="border-tint bg-background/80 pointer-events-none absolute inset-2 flex items-center justify-center rounded-2xl border-2 border-dashed text-[17px] font-medium">
+          Drop to add to your Library
+        </div>
+      )}
+
+      <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        <DialogContent showCloseButton={false} className="max-w-[300px] gap-0 p-0 text-center">
+          <DialogHeader className="p-5 pb-4 text-center sm:text-center">
+            <DialogTitle className="text-[17px] font-semibold">Delete “{confirm ? prettyTitle(confirm) : ""}”?</DialogTitle>
+            <DialogDescription className="text-label-secondary mt-1 text-[13px]">
+              The assistant will no longer answer from this document. This can’t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="border-separator grid grid-cols-2 gap-0 border-t p-0 sm:flex-none">
+            <button onClick={() => setConfirm(null)} className="text-tint h-11 text-[17px] transition active:bg-fill">
+              Cancel
+            </button>
+            <button onClick={() => confirm && void remove(confirm)} className="text-destructive border-separator h-11 border-l text-[17px] font-semibold transition active:bg-fill">
+              Delete
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

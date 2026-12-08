@@ -70,8 +70,9 @@ def test_tool_flow_hidden_from_client_and_grounding_sent():
         assert done["response"]["output"] == [{"type": "message"}]  # new object, so it gets re-serialized
         types = [m["type"] for m in upstream.sent]
         assert types == ["conversation.item.create", "response.create"]
-        assert [m["type"] for m in client.sent] == ["extension.grounding"]
-        assert client.sent[0]["sources"][0]["title"] == "cv.pdf"
+        assert [m["type"] for m in client.sent] == ["extension.tool_started", "extension.grounding"]
+        assert client.sent[0]["query"] == "uni"
+        assert client.sent[1]["sources"][0]["title"] == "cv.pdf"
         assert tools.calls == [("search", {"query": "uni"})]
     asyncio.run(run())
 

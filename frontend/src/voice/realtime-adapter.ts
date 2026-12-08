@@ -1,5 +1,6 @@
 import { createVoiceSession, type RealtimeVoiceAdapter } from "@assistant-ui/react";
 
+import { useCall } from "@/state/call";
 import { cleanCitations, useSources } from "@/state/sources";
 
 import { Mic, Player } from "./audio";
@@ -26,7 +27,33 @@ export class RealtimeAdapter implements RealtimeVoiceAdapter {
       const setMode = (m: RealtimeVoiceAdapter.Mode) => {
         if (m !== mode) h.emitMode((mode = m));
       };
-      player.onIdle = () => setMode("listening");
+      const call = useCall.getState().set;
+      call({ phase: "connecting", query: "", userText: "", captionText: "", revealed: 0 });
+
+      // Captions follow the voice: reveal the transcript at the pace the audio is actually heard.
+      let speakingItem: string | null = null;
+      const audioDone = new Set<string>();
+      let raf = 0;
+      const tick = () => {
+        raf = 0;
+        if (!speakingItem) return;
+        const { captionText, revealed } = useCall.getState();
+        const { playedMs, receivedMs } = player.progress(speakingItem);
+        const len = captionText.length;
+        const done = audioDone.has(speakingItem);
+        // Text arrives ahead of audio, so until all audio is in, use a typical speaking rate (~16 chars/s).
+        const rate = done ? len / Math.max(receivedMs, 1) : Math.min(len / Math.max(receivedMs, 1), 0.016);
+        const next = done && !player.isPlaying ? len : Math.min(len, Math.round(playedMs * rate));
+        if (next !== revealed) call({ revealed: next });
+        if (next < len || player.isPlaying) raf = requestAnimationFrame(tick);
+      };
+      const startTicking = () => {
+        if (!raf) raf = requestAnimationFrame(tick);
+      };
+      player.onIdle = () => {
+        setMode("listening");
+        if (speakingItem && audioDone.has(speakingItem)) call({ phase: "listening", revealed: useCall.getState().captionText.length });
+      };
 
       // Hold the assistant's transcript until the user's speech transcript arrives, so the thread order is right.
       const assistantText = new Map<string, string>();
@@ -53,14 +80,26 @@ export class RealtimeAdapter implements RealtimeVoiceAdapter {
             const cut = player.interrupt(); // barge-in: stop talking immediately
             if (cut) send({ type: "conversation.item.truncate", item_id: cut.itemId, content_index: 0, audio_end_ms: cut.playedMs });
             setMode("listening");
+            speakingItem = null;
+            call({ phase: "listening", userText: "", captionText: "", revealed: 0, query: "" });
             break;
           }
+          case "input_audio_buffer.speech_stopped":
+            call({ phase: "thinking" });
+            break;
+          case "conversation.item.input_audio_transcription.delta":
+            call({ userText: useCall.getState().userText + (d.delta ?? "") });
+            break;
+          case "extension.tool_started":
+            call({ phase: "searching", query: d.query ?? "" });
+            break;
           case "input_audio_buffer.committed":
             waitingForUser = true;
             clearTimeout(holdTimer);
             holdTimer = setTimeout(flushHeld, 2500);
             break;
           case "conversation.item.input_audio_transcription.completed":
+            if (d.transcript?.trim()) call({ userText: d.transcript.trim() });
             if (d.transcript?.trim()) h.emitTranscript({ role: "user", text: d.transcript.trim(), isFinal: true });
             flushHeld();
             break;
@@ -70,11 +109,21 @@ export class RealtimeAdapter implements RealtimeVoiceAdapter {
           case "response.output_audio.delta":
             player.play(d.item_id, d.delta);
             setMode("speaking");
+            if (speakingItem !== d.item_id) {
+              speakingItem = d.item_id;
+              call({ phase: "speaking", captionText: cleanCitations(assistantText.get(d.item_id) ?? ""), revealed: 0 });
+            }
+            startTicking();
+            break;
+          case "response.output_audio.done":
+            audioDone.add(d.item_id);
+            startTicking();
             break;
           case "response.output_audio_transcript.delta":
           case "response.output_text.delta": {
             const text = (assistantText.get(d.item_id) ?? "") + d.delta;
             assistantText.set(d.item_id, text);
+            if (d.item_id === speakingItem || !speakingItem) call({ captionText: cleanCitations(text) });
             emitAssistant({ role: "assistant", text: cleanCitations(text), isFinal: false });
             break;
           }
@@ -118,10 +167,12 @@ export class RealtimeAdapter implements RealtimeVoiceAdapter {
         if (mode === "speaking") h.emitVolume(Math.min(1, player.level() * 4));
       }, 50);
       h.setStatus({ type: "running" });
+      call({ phase: "listening" });
 
       return {
         disconnect: () => {
           clearInterval(levelTimer);
+          cancelAnimationFrame(raf);
           clearTimeout(holdTimer);
           ws.close();
         },
@@ -133,6 +184,8 @@ export class RealtimeAdapter implements RealtimeVoiceAdapter {
         },
         sendText: (text: string) => {
           player.interrupt();
+          speakingItem = null;
+          call({ phase: "thinking", userText: text, captionText: "", revealed: 0 });
           send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
           send({ type: "response.create" });
         },

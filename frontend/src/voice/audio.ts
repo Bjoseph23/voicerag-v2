@@ -94,6 +94,7 @@ export class Player {
   private sources = new Set<AudioBufferSourceNode>();
   private itemId: string | null = null;
   private itemStart = 0; // ctx time when the current item started playing
+  private receivedMs = 0; // audio received so far for the current item
   onIdle?: () => void;
 
   constructor() {
@@ -126,7 +127,9 @@ export class Player {
     if (this.itemId !== itemId) {
       this.itemId = itemId;
       this.itemStart = startAt;
+      this.receivedMs = 0;
     }
+    this.receivedMs += buffer.duration * 1000;
     src.start(startAt);
     this.nextTime = startAt + buffer.duration;
     this.sources.add(src);
@@ -134,6 +137,13 @@ export class Player {
       this.sources.delete(src);
       if (this.sources.size === 0) this.onIdle?.();
     };
+  }
+
+  /** For caption sync: ms of the given item heard so far, and ms received so far. */
+  progress(itemId: string): { playedMs: number; receivedMs: number } {
+    if (itemId !== this.itemId) return { playedMs: 0, receivedMs: 0 };
+    const played = (this.ctx.currentTime - this.itemStart) * 1000;
+    return { playedMs: Math.max(0, Math.min(played, this.receivedMs)), receivedMs: this.receivedMs };
   }
 
   get isPlaying(): boolean {

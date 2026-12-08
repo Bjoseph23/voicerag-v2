@@ -175,6 +175,8 @@ class RealtimeBridge:
         started = time.perf_counter()
         try:
             args = json.loads(item.get("arguments") or "{}")
+            # Tell the browser what's happening ("Searching your documents for …") during the wait.
+            await client.send_text(json.dumps({"type": "extension.tool_started", "name": name, "query": str(args.get("query", ""))[:200]}))
             result = await fn(args) if fn else None
             output = result.for_model if result else json.dumps({"error": f"unknown tool {name}"})
         except Exception as exc:  # never let one tool failure kill the voice session

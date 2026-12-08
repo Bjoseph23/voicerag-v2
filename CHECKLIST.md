@@ -18,6 +18,7 @@
 - [ ] Step 10 (later, 🔴): deploy to Azure Container Apps (free grant) + Entra login
 
 ## Done (recent)
+- [x] Apple-HIG redesign (ADR 0002): system colors/font, light+dark, tab bar/sidebar, Library list, lyrics-style captions synced to audio, "Searching…" status. verify --e2e: 7 passed + 1 skipped (2026-11-12)
 - [x] Steps 1–2: repo, FastAPI middle tier on Realtime GA, search + cached grounding, 8 unit tests (2026-11-12)
 - [x] Steps 3–6: assistant-ui UI, custom voice adapter (worklet mic, gapless playback, barge-in), call screen, source chips + passages, typed chat (2026-11-12)
 - [x] Step 7: Documents tab + API. Live: upload → indexed in 11 s → voice answer cites it → delete leaves 0 chunks. Bill's account got Storage Blob Data Contributor on softwizfoundryst (approved).
@@ -28,6 +29,6 @@
 
 ## Handoff (last session)
 - **Status:** Steps 1–9 built and verified live: voice, typed chat, citations, upload/index/delete, phone + desktop (Playwright, spoken WAV as fake mic). Not deployed. On GitHub (private).
-- **Next step:** Bill tries it himself (laptop: http://localhost:8000, phone: tunnel), then gives feedback / persona / model choice.
+- **Next step:** Bill reviews the redesign (uncommitted), then commit; Bill tries it himself (laptop: http://localhost:8000, phone: tunnel), then gives feedback / persona / model choice.
 - **Gotchas:** see AGENTS.md. Free Search tier (no semantic ranker). Backend dev server may still be running on :8000.
 - **Updated:** 2026-11-12 by claude
